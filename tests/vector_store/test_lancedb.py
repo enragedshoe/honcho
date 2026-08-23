@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
@@ -56,6 +57,31 @@ def test_build_where_clause_empty_membership_fails_closed(
     omitted condition that would widen scope (fail-open)."""
     assert store._build_where_clause({"session_name": {"in": []}}) == "1 = 0"  # pyright: ignore[reportPrivateUsage]
     assert store._build_where_clause({"session_name": []}) == "1 = 0"  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.asyncio
+async def test_get_table_follows_list_tables_pagination(
+    store: LanceDBVectorStore,
+) -> None:
+    table = MagicMock()
+    db = MagicMock()
+    db.list_tables = AsyncMock(
+        side_effect=[
+            SimpleNamespace(tables=["first"], page_token="next-page"),
+            SimpleNamespace(tables=["target"], page_token=None),
+        ]
+    )
+    db.open_table = AsyncMock(return_value=table)
+    store._get_db = AsyncMock(return_value=db)  # pyright: ignore[reportPrivateUsage]
+
+    result = await store._get_table("target")  # pyright: ignore[reportPrivateUsage]
+
+    assert result is table
+    assert db.list_tables.await_args_list == [
+        call(page_token=None),
+        call(page_token="next-page"),
+    ]
+    db.open_table.assert_awaited_once_with("target")
 
 
 @pytest.mark.asyncio
