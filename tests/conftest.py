@@ -260,7 +260,6 @@ async def fake_cache_session():
     fake_redis = FakeAsyncRedis(decode_responses=True)
 
     # Patch redis creation to use fakeredis
-    # Cashews uses redis.asyncio.from_url to create connections
     def fake_redis_from_url(*_args: Any, **_kwargs: Any):
         return fake_redis
 
@@ -277,7 +276,6 @@ async def fake_cache_session():
             # Return empty set as default if ContextVar not set in current context
             return set()  # pyright: ignore
 
-    # Start patching
     redis_patch = patch("redis.asyncio.from_url", fake_redis_from_url)
     redis_patch.start()
     ControlMixin._disable = patched_disable_property  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
@@ -285,18 +283,20 @@ async def fake_cache_session():
     try:
         # Enable caching and set URL for tests
         settings.CACHE.ENABLED = True
-        settings.CACHE.URL = "redis://fake-redis:6379/0"
+        # Cashews owns a separate pool and intentionally exercises the app's
+        # in-memory fallback. Use an immediately refused loopback endpoint so
+        # that path never launches an asynchronous DNS lookup.
+        settings.CACHE.URL = "redis://127.0.0.1:1/0"
 
         # Setup cache for tests that don't use TestClient (direct CRUD tests)
         # For TestClient tests, the app's lifespan handler will also call cache.setup()
         # The ContextVar patch above handles any context issues
         cache.setup(
-            "redis://fake-redis:6379/0", pickle_type=PicklerType.SQLALCHEMY, enable=True
+            "redis://127.0.0.1:1/0", pickle_type=PicklerType.SQLALCHEMY, enable=True
         )
 
         yield fake_redis
     finally:
-        # Stop the patches
         redis_patch.stop()
         ControlMixin._disable = original_disable_property  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
 
@@ -358,8 +358,14 @@ async def client(
         yield c
 
 
+_TEST_JWT_SECRET = "test-jwt-secret-for-hs256-unit-tests"
+_INVALID_TEST_JWT_SECRET = "invalid-jwt-secret-for-hs256-tests"
+
+
 def create_invalid_jwt() -> str:
-    return jwt.encode({"ad": "invalid"}, "this is not the secret", algorithm="HS256")
+    return jwt.encode(
+        {"ad": "invalid"}, _INVALID_TEST_JWT_SECRET, algorithm="HS256"
+    )
 
 
 class AuthClient(TestClient):
@@ -385,7 +391,7 @@ def auth_client(
     """
     # Ensure USE_AUTH is always True for this fixture
     monkeypatch.setattr(settings.AUTH, "USE_AUTH", True)
-    monkeypatch.setattr(settings.AUTH, "JWT_SECRET", "test-secret")
+    monkeypatch.setattr(settings.AUTH, "JWT_SECRET", _TEST_JWT_SECRET)
 
     # Clear any existing Authorization header
     client.headers.pop("Authorization", None)

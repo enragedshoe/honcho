@@ -61,10 +61,22 @@ class LanceDBVectorStore(VectorStore):
                 self._db = await lancedb.connect_async(self._db_path)
         return self._db
 
+    @staticmethod
+    async def _list_table_names(db: AsyncConnection) -> list[str]:
+        """List every table using LanceDB's paginated, non-deprecated API."""
+        table_names: list[str] = []
+        page_token: str | None = None
+        while True:
+            response = await db.list_tables(page_token=page_token)
+            table_names.extend(response.tables)
+            if not response.page_token:
+                return table_names
+            page_token = response.page_token
+
     async def _get_table(self, namespace: str) -> AsyncTable | None:
         """Get a table if it exists, otherwise return None."""
         db = await self._get_db()
-        table_names = await db.table_names()
+        table_names = await self._list_table_names(db)
         if namespace in table_names:
             return await db.open_table(namespace)
         return None
@@ -83,7 +95,7 @@ class LanceDBVectorStore(VectorStore):
             LanceDB async table
         """
         db = await self._get_db()
-        table_names = await db.table_names()
+        table_names = await self._list_table_names(db)
         if namespace in table_names:
             return await db.open_table(namespace)
 
@@ -361,7 +373,7 @@ class LanceDBVectorStore(VectorStore):
         """
         try:
             db = await self._get_db()
-            table_names = await db.table_names()
+            table_names = await self._list_table_names(db)
             if namespace in table_names:
                 await db.drop_table(namespace)
             else:
@@ -390,7 +402,7 @@ class LanceDBVectorStore(VectorStore):
         through the startup validator.
         """
         db = await self._get_db()
-        table_names = await db.table_names()
+        table_names = await self._list_table_names(db)
         if namespace not in table_names:
             return None
         table = await db.open_table(namespace)
