@@ -77,6 +77,10 @@ COPY --chown=app:app config.toml* /app/
 # Switch to non-root user
 USER app
 
+# Cache the encodings used at startup and by the configured embedding models.
+ENV TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken
+RUN python -c 'import tiktoken; tiktoken.get_encoding("o200k_base"); tiktoken.get_encoding("cl100k_base")'
+
 EXPOSE 8000
 
 CMD ["fastapi", "run", "--host", "0.0.0.0", "src/main.py"]
